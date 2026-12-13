@@ -10,14 +10,14 @@ Alle trainingsdata blijft op je eigen telefoon; deze repo bevat alleen de code.
 3. Open de app voortaan via het icoon.
 
 ## Wat kan het
-- Eigen oefeningen toevoegen (naam, spiergroep, notitie zoals "stoel op stand 4")
-- Training samenstellen door oefeningen aan te tikken, met per oefening wat je de vorige keer deed
-- "Herhaal vorige training" in één tik
-- Sets invoeren: kg en reps intypen (numpad) of met − en +, vooraf ingevuld met je vorige set
-- Stopwatch voor de hele training, pauzeren/doorlopen, loopt door met scherm uit
-- Geschiedenis per training en per oefening, sets achteraf wijzigen
-- Backup maken en terugzetten (JSON-bestand)
+- Beginscherm met trainingsscore, 5x5-voortgang, deze maand en een grafiek
+- Nieuwe training: soort kiezen (Gym, Crossfit, Hardlopen of eigen soort), opgeslagen trainingen, oefeningen kiezen of workout-tekst plakken
+- Nu starten (stopwatch + afvinken) of achteraf invullen
+- 5x5 Ultra-programma ingebouwd, zelf A/B/C/D kiezen
+- Afsluiten met totalen, nieuwe records, gevoel (1-5) en notitie
+- Geschiedenis, Inzichten per maand (muscle split, push/pull/legs), records en grafiek per oefening
+- Backup maken en terugzetten, met maandelijkse herinnering
 
 ## Techniek
-Losse HTML/CSS/JavaScript zonder bouwstap, gehost via GitHub Pages vanaf `main`.
+Losse HTML/CSS/JavaScript zonder bouwstap (`data.js` = data en berekeningen, `app.js` = schermen), gehost via GitHub Pages vanaf `main`.
 Data in `localStorage` op het toestel. `sw.js` zorgt dat de app offline werkt.

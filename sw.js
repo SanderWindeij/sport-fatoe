@@ -1,7 +1,7 @@
 // Service worker: zorgt dat de app ook zonder internet opent (in de gym).
 // Eerst internet proberen (zodat je updates krijgt), anders de bewaarde versie.
-const CACHE = 'sport-fatoe-v1';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
+const CACHE = 'sport-fatoe-v2';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'data.js', 'program5x5.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
