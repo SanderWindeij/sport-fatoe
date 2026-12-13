@@ -46,7 +46,7 @@ h2 { margin: 0; font-size: 19px; font-weight: 700; word-break: break-word; }
 .ring { width: 96px; height: 96px; }
 .stat-grid { display: grid; gap: 8px; }
 .stat-grid .big { font-size: 24px; font-weight: 800; }
-.chart { width: 100%; height: auto; display: block; font-family: inherit; }
+.chart { width: 100%; max-width: 440px; margin: 0 auto; height: auto; display: block; font-family: inherit; }
 .bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .bar > div { height: 100%; background: var(--accent); border-radius: 3px; }
 
