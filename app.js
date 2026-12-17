@@ -45,6 +45,7 @@ const I = {
   check: svg('<path d="m5 12 5 5 9-10"/>', 'stroke-width="3"'),
   redo: svg('<path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/>', 'stroke-width="2.5"'),
   search: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),
+  swap: svg('<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>'),
   trophy: svg('<path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M9 20h6"/>'),
   pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
@@ -62,6 +63,8 @@ function render() {
     case 'wdetail': html = wById(ui.wId) ? viewWorkout(wById(ui.wId), 'edit') : viewTab(); break;
     case 'exdetail': html = exById(ui.exId) ? viewExDetail() : viewTab(); break;
     case 'settings': html = viewSettings(); break;
+    case 'programs': html = viewPrograms(); break;
+    case 'progedit': html = ui.pe && progById(ui.pe.pid) ? viewProgEdit() : viewPrograms(); break;
     default: html = viewTab();
   }
   app.innerHTML = html;
@@ -117,7 +120,7 @@ function viewHome() {
     <div class="grow"><div class="strong">Trainingsscore</div>
     <div class="sub ${delta > 0 ? 'good' : delta < 0 ? 'bad' : ''}" style="font-weight:600">${deltaTxt}</div>
     <div class="sub">${msg}</div></div></section>`;
-  h += fiveCard('home');
+  h += programCard('home');
   const now = new Date();
   const monthList = list.filter((w) => { const d = new Date(w.date); return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); });
   const counts = {};
@@ -171,9 +174,45 @@ function chartScore() {
     <text x="0" y="120" font-size="11" fill="#A8A8B0">${first}</text><text x="${W}" y="120" text-anchor="end" font-size="11" fill="#A8A8B0">nu</text></svg>`;
 }
 
+// ---------- Programmakaart ----------
+function programCard(where) { return db.settings.activeProgram === FIVE_TYPE ? fiveCard(where) : progCard(where); }
+function progCard(where) {
+  const p = activeProg();
+  if (!p) return '';
+  const c = where === 'compose' ? ui.c : null;
+  if (!p.days.some((d) => d.items.length)) {
+    return `<section class="card hl"><div class="strong" style="font-size:16px">${esc(p.name)}</div>
+      <div class="sub">Dit programma is nog leeg. Voeg dagen en oefeningen toe.</div>
+      <button class="btn soft small" data-a="editProg" data-v="${p.id}">Programma bewerken</button></section>`;
+  }
+  const st = progStatus(p);
+  const selId = c && c.prog ? c.prog.day : null;
+  let h = `<section class="card hl"><div class="spread center-y"><div class="strong" style="font-size:16px">${esc(p.name)}</div>
+    <div class="sub">ronde ${st.round}</div></div><div class="five-days">` + st.days.map((x) => {
+      const sel = selId === x.d.id, nxt = !selId && st.next === x.d.id;
+      const ago = x.last ? daysAgo(x.last) : null;
+      const sub = sel ? 'gekozen' : nxt ? 'volgende' : x.last ? (ago ? `${ago} ${ago === 1 ? 'dag' : 'dgn'}` : 'vandaag') : 'nieuw';
+      return `<button class="five-day ${sel ? 'sel' : nxt ? 'next' : ''}" data-a="pickProg" data-v="${x.d.id}">
+        <span class="s">Dag</span><span class="l">${p.days.indexOf(x.d) + 1}</span><span class="s">${sub}</span></button>`;
+    }).join('') + '</div>';
+  const d = p.days.find((x) => x.id === (selId || st.next));
+  if (d) {
+    h += `<div><div class="strong">${esc(dayLabel(p, d))}${d.name ? ' · ' + esc(d.name) : ''}</div>${d.focus ? `<div class="sub">${esc(d.focus)}</div>` : ''}</div>`;
+    if (c) {
+      h += '<div class="plan-list">' + d.items.map((pi) => {
+        const e = exById(pi.exId);
+        const sub = [e && e.pattern, e && e.perSide ? 'per kant' : ''].filter(Boolean).join(' · ');
+        return `<div class="plan-row"><div class="grow"><div class="strong">${esc(exName(pi.exId))}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>
+          <b>${pi.sets} × ${rangeTxt(pi.min, pi.max)}${e ? UNIT[unitOf(e)].short : ''}</b></div>`;
+      }).join('') + '</div>';
+    } else h += `<div class="sub">${d.items.map((pi) => esc(exName(pi.exId))).join(' · ')}</div>`;
+  }
+  return h + '</section>';
+}
+
 // ---------- 5x5-kaart ----------
 function fiveCard(where) {
-  if (!db.settings.show5x5) return '';
+  if (db.settings.activeProgram !== FIVE_TYPE) return '';
   const cur = fiveCurrentWeek();
   if (!cur) return where === 'home' ? '' : '<div class="card"><div class="strong">5x5 Ultra afgerond</div><div class="sub">Alle 12 weken gedaan. Knap!</div></div>';
   const c = where === 'compose' ? ui.c : null;
@@ -207,11 +246,14 @@ function viewCompose() {
   const c = ui.c;
   let h = `<main class="page with-dock compose"><div class="spread center-y"><h1>Nieuwe training</h1>
     <button class="iconbtn" data-a="closeOverlay" aria-label="Sluiten">${I.x}</button></div>`;
-  h += fiveCard('compose');
-  if (db.settings.show5x5 && fiveCurrentWeek()) h += '<div class="divider"><span>of eigen training</span></div>';
+  h += programCard('compose');
+  if ((db.settings.activeProgram === FIVE_TYPE && fiveCurrentWeek()) || activeProg()) h += '<div class="divider"><span>of eigen training</span></div>';
   if (c.five) {
     h += `<div class="sub center">Je doet 5x5 · week ${c.five.week} ${c.five.day}. Extra oefeningen kun je tijdens de training toevoegen.<br>
       <button class="linkbtn" data-a="pickFive" data-w="${c.five.week}" data-v="${c.five.day}">Toch een eigen training</button></div>`;
+  } else if (c.prog) {
+    h += `<div class="sub center">Wisselen of extra oefeningen toevoegen kan tijdens de training.<br>
+      <button class="linkbtn" data-a="pickProg" data-v="${c.prog.day}">Toch een eigen training</button></div>`;
   } else {
     h += '<div class="chips">' + typeUsage().map((t) => `<button class="chip ${c.typeId === t.id ? 'on' : ''}" data-a="pickType" data-v="${t.id}">${esc(t.name)}</button>`).join('') +
       '<button class="chip outline" data-a="newType">+ Nieuwe soort</button></div>';
@@ -232,10 +274,11 @@ function viewCompose() {
       <div id="pick-list" class="stack">${pickList()}</div>
       <button class="btn dashed" data-a="newEx" data-v="compose">+ Nieuwe oefening</button>`;
   }
-  const n = c.five ? 0 : c.pick.length;
-  h += `</main><div class="dock no-tabs"><div><div class="label center" style="margin:0 0 6px">${c.five ? '' : n ? plural(n, 'oefening', 'oefeningen') + ' gekozen' : 'Zonder oefeningen kan ook (bv. hardlopen)'}</div>
+  const n = c.five || c.prog ? 0 : c.pick.length;
+  const progDay = c.prog && progById(c.prog.pid) && progById(c.prog.pid).days.find((x) => x.id === c.prog.day);
+  h += `</main><div class="dock no-tabs"><div><div class="label center" style="margin:0 0 6px">${c.five || c.prog ? '' : n ? plural(n, 'oefening', 'oefeningen') + ' gekozen' : 'Zonder oefeningen kan ook (bv. hardlopen)'}</div>
     <div class="two"><button class="btn soft" data-a="startLater">Achteraf invullen</button>
-    <button class="btn primary" data-a="startLive">${c.five ? `Start 5x5 · ${c.five.day}` : 'Nu starten'}</button></div></div></div>`;
+    <button class="btn primary" data-a="startLive">${c.five ? `Start 5x5 · ${c.five.day}` : progDay ? `Start ${dayLabel(progById(c.prog.pid), progDay)}` : 'Nu starten'}</button></div></div></div>`;
   return h;
 }
 function wodResult(p) {
@@ -293,13 +336,21 @@ function startWorkout(live) {
       let b = 0;
       return { exId: ex.id, sets: e.s.map(([type, reps, kg]) => ({ kg, reps, done: false, label: type === 'top' ? 'Top' : `Back ${++b}` })) };
     });
+  } else if (c.prog) {
+    const p = progById(c.prog.pid), d = p.days.find((x) => x.id === c.prog.day);
+    typeId = p.typeId;
+    program = { pid: p.id, day: d.id, label: dayLabel(p, d), name: d.name || '' };
+    items = d.items.filter((pi) => exById(pi.exId)).map((pi) => {
+      const plan = { sets: pi.sets, min: pi.min, max: pi.max };
+      return { exId: pi.exId, plan, sets: plannedSets(pi.exId, plan) };
+    });
   } else {
     if (!typeId) { toast('Kies eerst een soort training'); return; }
     items = c.pick.map((exId) => ({ exId, sets: plannedFromLast(exId, c.textReps && c.textReps[exId]) }));
   }
   const now = Date.now();
   const w = { id: uid(), date: new Date(now).toISOString(), finished: false, live, typeId, program,
-    text: c.five ? '' : (c.text || '').trim(), durationMs: live ? 0 : 60 * 60000,
+    text: c.five || c.prog ? '' : (c.text || '').trim(), durationMs: live ? 0 : 60 * 60000,
     timer: { acc: 0, since: live ? now : null }, rest: { acc: 0, since: null }, feel: null, note: '', items };
   db.workouts.push(w);
   db.activeId = w.id;
@@ -313,7 +364,7 @@ function viewWorkout(w, mode) {
   let h = `<header class="wbar"><div class="wbar-in">
     <button class="iconbtn" data-a="${mode === 'edit' ? 'closeOverlay' : 'toHome'}" aria-label="Terug">${I.back}</button>
     <div class="grow"><div class="strong" style="font-size:17px">${esc(workoutTitle(w))}</div>
-    <div class="sub">${w.program ? esc(fiveDay(w.program.week, w.program.day).name) : mode === 'later' ? 'Achteraf invullen' : mode === 'edit' ? esc(fmtDate(w.date)) : esc(typeName(w.typeId))}</div></div>
+    <div class="sub">${w.program ? esc(w.program.pid ? w.program.name || typeName(w.typeId) : fiveDay(w.program.week, w.program.day).name) : mode === 'later' ? 'Achteraf invullen' : mode === 'edit' ? esc(fmtDate(w.date)) : esc(typeName(w.typeId))}</div></div>
     ${live ? `<div style="text-align:right"><div class="sub">Totaal</div><div class="strong clock-total" style="font-size:17px">${fmtClock(elapsed(w.timer))}</div></div>` : ''}
     </div></header><main class="page ${live || mode === 'later' ? 'with-bottombar' : 'no-tabs-page'}">`;
   if (mode !== 'live') {
@@ -337,7 +388,9 @@ function viewWorkout(w, mode) {
     const prev = lastFor(it.exId, w.id);
     const nDone = it.sets.filter((s) => s.done).length;
     h += `<section class="card ${idx === firstOpen ? 'hl' : ''}" id="ex-${idx}">
-      <div class="ex-head"><div class="grow"><h2>${esc(exName(it.exId))}</h2><div class="sub">${nDone} van ${it.sets.length} gedaan</div></div>
+      <div class="ex-head"><div class="grow"><h2>${esc(exName(it.exId))}</h2>
+      <div class="sub">${it.plan ? `<span class="plan">${it.plan.sets} × ${rangeTxt(it.plan.min, it.plan.max)}${esc(unitSuffix(ex))}</span> · ${nDone}/${it.sets.length}` : `${nDone} van ${it.sets.length} gedaan`}</div></div>
+      ${mode !== 'edit' && ex && ex.pattern ? `<button class="btn grey small swapbtn" data-a="swapEx" data-i="${idx}">${I.swap}Wissel</button>` : ''}
       ${idx > 0 ? `<button class="iconbtn" data-a="moveUp" data-i="${idx}" aria-label="Omhoog">${I.up}</button>` : ''}
       <button class="iconbtn" data-a="removeItem" data-i="${idx}" aria-label="Verwijder oefening">${I.x}</button></div>`;
     const parts = [];
@@ -345,6 +398,15 @@ function viewWorkout(w, mode) {
     else if (mode !== 'edit') parts.push('Vorige keer: nog niet gedaan');
     if (ex && ex.note) parts.push(`Notitie: ${esc(ex.note)}`);
     if (parts.length) h += `<div class="prev">${parts.join('<br>')}</div>`;
+    const tip = mode !== 'edit' && it.sets.some((s) => !s.done) ? progressTip(it, w.id) : null;
+    if (tip) {
+      const u = UNIT[unitOf(ex)].short;
+      const txt = tip.dir === 'up'
+        ? (tip.kg != null ? `Vorige keer overal ${it.plan.max}${u} gehaald: probeer ${fmtNum(tip.kg)} kg` : `Vorige keer overal ${it.plan.max}${u} gehaald: tijd voor een zwaardere variant`)
+        : `Twee keer onder de ${it.plan.min}${u}: probeer ${fmtNum(tip.kg)} kg`;
+      h += tip.kg != null ? `<button class="tip ${tip.dir}" data-a="applyTip" data-i="${idx}">${tip.dir === 'up' ? '↑' : '↓'} ${esc(txt)}<span>Toepassen</span></button>`
+        : `<div class="tip up">↑ ${esc(txt)}</div>`;
+    }
     h += '<div class="sets">' + it.sets.map((s, si) => `<div class="set ${s.done ? 'done' : ''}" id="set-${idx}-${si}">
       <button class="set-main" data-a="editSet" data-i="${idx}" data-s="${si}"><span class="nr">${esc(s.label || si + 1)}</span>
       <span class="val">${esc(fmtSet(ex, s))}</span></button>
@@ -364,7 +426,7 @@ function viewWorkout(w, mode) {
   if (live) {
     const running = !!w.rest.since;
     h += `<div class="bottombar"><div class="bottombar-in">
-      <div class="grow"><div class="sub">${w.rest.since || w.rest.acc ? 'Sinds laatste set' : 'Stopwatch · tik ↻ na een set'}</div>
+      <div class="grow"><div class="sub">${w.rest.since || w.rest.acc ? 'Sinds laatste set' : 'Start vanzelf bij afvinken'}</div>
       <div class="bigclock clock-rest ${running ? '' : 'paused'}">${fmtClock(elapsed(w.rest))}</div></div>
       <button class="circle go" data-a="restRestart" aria-label="Stopwatch opnieuw starten">${I.redo}</button>
       <button class="circle" data-a="restToggle" aria-label="${running ? 'Pauzeer' : 'Start'} stopwatch">${running ? I.pause : I.play}</button>
@@ -410,14 +472,16 @@ function viewInsights() {
   const title = new Date(y, m, 1).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' });
   let sets = 0, reps = 0, vol = 0, mins = 0;
   const feel = list.filter((w) => w.feel).map((w) => w.feel);
-  const split = {}, ppl = { Push: 0, Pull: 0, Legs: 0, Overig: 0 }, types = {};
+  const split = {}, ppl = { Push: 0, Pull: 0, Legs: 0, Overig: 0 }, types = {}, pats = {};
   for (const w of list) {
     const st = workoutStats(w); sets += st.sets; reps += st.reps; vol += st.volume; mins += w.durationMs || 0;
     types[w.typeId] = (types[w.typeId] || 0) + 1;
     for (const it of w.items) {
-      const ex = exById(it.exId); const g = (ex && ex.group) || 'Overig'; const n = doneSets(it).length;
+      const ex = exById(it.exId); const n = doneSets(it).length;
       if (!n) continue;
-      split[g] = (split[g] || 0) + n; ppl[pplOf(g)] += n;
+      for (const g of exGroups(ex)) split[g] = (split[g] || 0) + n;
+      ppl[pplOf(exGroups(ex)[0])] += n;
+      if (ex && ex.pattern) pats[ex.pattern] = (pats[ex.pattern] || 0) + n;
     }
   }
   let h = `<main class="page"><div class="spread center-y">
@@ -442,6 +506,12 @@ function viewInsights() {
       <div class="stackbar">${PPL.filter((p) => ppl[p]).map((p) => `<div style="width:${(ppl[p] / tot) * 100}%;background:${cols[p]}"></div>`).join('')}</div>
       <div class="legend">${PPL.map((p) => `<span><i style="background:${cols[p]}"></i>${p} <b>${ppl[p]}</b></span>`).join('')}</div></section>`;
   }
+  if (Object.keys(pats).length) {
+    const max = Math.max(...Object.values(pats));
+    h += '<section class="card"><div class="strong" style="font-size:15px">Bewegingspatronen <span class="sub">· sets</span></div>' +
+      PATTERNS.map((pt) => `<div class="splitrow wide ${pats[pt] ? '' : 'zero'}"><span>${esc(pt)}</span><div class="track"><div style="width:${Math.round(((pats[pt] || 0) / max) * 100)}%"></div></div><b>${pats[pt] || 0}</b></div>`).join('') +
+      (PATTERNS.some((pt) => !pats[pt]) ? `<div class="sub" style="font-size:12px">Weinig gedaan deze maand: ${esc(PATTERNS.filter((pt) => !pats[pt]).join(', ').toLowerCase())}</div>` : '') + '</section>';
+  }
   return h + '</main>';
 }
 
@@ -465,12 +535,13 @@ function viewExDetail() {
   const r = recordsFor(e.id);
   const sessions = finished().map((w) => ({ w, it: w.items.find((i) => i.exId === e.id && doneSets(i).length) })).filter((x) => x.it);
   let h = `<main class="page no-tabs-page"><button class="back" data-a="closeOverlay">${I.back} Terug</button>
-    <div class="spread center-y"><div><h1>${esc(e.name)}</h1><div class="sub">${esc(e.group || 'Overig')} · ${pplOf(e.group)} · ${sessions.length}× gedaan${e.dumbbell ? ' · dumbbells' : ''}</div></div>
+    <div class="spread center-y"><div><h1>${esc(e.name)}</h1><div class="sub">${esc(exGroups(e).join(', '))} · ${pplOf(e.group)}${e.pattern ? ' · ' + esc(e.pattern) : ''} · ${sessions.length}× gedaan${e.dumbbell ? ' · dumbbells' : ''}${e.perSide ? ' · per kant' : ''}</div></div>
     <button class="btn grey small" data-a="editEx" data-v="${e.id}">Wijzig</button></div>`;
   if (e.note) h += `<div class="prev">Notitie: ${esc(e.note)}</div>`;
   const row = (label, rec, unit) => `<div class="rec"><span>${label}</span><b>${rec ? fmtNum(round1(rec.val)) + unit : '–'}</b><i>${rec ? esc(fmtDate(rec.date)) : ''}</i></div>`;
   h += '<section class="card"><div class="strong" style="font-size:15px">Persoonlijke records</div>';
   if (isCardio(e)) h += row('Langste afstand', r.maxKm, ' km') + row('Langste duur', r.maxMin, ' min');
+  else if (unitOf(e) !== 'reps') h += row(unitOf(e) === 'm' ? 'Verste afstand' : 'Langste tijd', r.maxAmt, UNIT[unitOf(e)].short) + row('Zwaarste gewicht', r.maxKg, ' kg');
   else {
     h += row('Geschat 1RM', r.est, ' kg') + row('1RM', r.rm[1], ' kg') + RM_REPS.map((n) => row(`${n}RM`, r.rm[n], ' kg')).join('');
     if (r.maxReps) h += row('Meeste reps', r.maxReps, '');
@@ -486,8 +557,8 @@ function viewExDetail() {
   return h + '</main>';
 }
 function exChart(e, sessions) {
-  const mode = ui.exChart || 'est';
   const cardio = isCardio(e);
+  const mode = unitOf(e) !== 'reps' ? 'max' : ui.exChart || 'est';
   const pts = sessions.map((x) => {
     const s = doneSets(x.it); let v = null;
     if (cardio) v = Math.max(0, ...s.map((z) => z.km || 0)) || null;
@@ -495,7 +566,7 @@ function exChart(e, sessions) {
     else v = Math.max(0, ...s.map((z) => z.kg || 0)) || null;
     return { t: x.w.date, v };
   }).filter((p) => p.v);
-  const h = cardio ? '' : `<div class="chips"><button class="chip ${mode === 'est' ? 'on' : ''}" data-a="exChart" data-v="est">Geschat 1RM</button>
+  const h = cardio || unitOf(e) !== 'reps' ? '' : `<div class="chips"><button class="chip ${mode === 'est' ? 'on' : ''}" data-a="exChart" data-v="est">Geschat 1RM</button>
     <button class="chip ${mode === 'max' ? 'on' : ''}" data-a="exChart" data-v="max">Zwaarste gewicht</button></div>`;
   if (pts.length < 2) return h + '<div class="sub">Na twee trainingen met deze oefening zie je hier je lijn.</div>';
   const W = 320, H = 140, lo = Math.min(...pts.map((p) => p.v)), hi = Math.max(...pts.map((p) => p.v));
@@ -527,11 +598,68 @@ function viewSettings() {
       <button class="setrow" data-a="manageTypes"><div class="grow"><div class="strong">Soorten training</div>
         <div class="sub">${esc(db.types.filter((t) => !t.program && !t.archived).map((t) => t.name).join(', '))}</div></div>${I.next}</button>
       ${toggle('keepAwake', 'Scherm aan tijdens training', '')}</div>
-    <div class="label">5x5 Ultra</div><div class="group">
-      ${toggle('show5x5', 'Programma tonen', 'Kaart op Vandaag en bij Nieuwe training')}
-      <button class="setrow" data-a="fiveProgress"><div class="grow"><div class="strong">Voortgang aanpassen</div>
-        <div class="sub">${fiveDoneCount()} van ${FIVE_TOTAL} gedaan${fiveCurrentWeek() ? ` · nu week ${fiveCurrentWeek()}` : ''}</div></div>${I.next}</button></div>
-    <div class="sub center" style="margin-top:16px">Sport Fatoe · versie 2 · data alleen op dit toestel</div></main>`;
+    <div class="label">Programma</div><div class="group">
+      <button class="setrow" data-a="programs"><div class="grow"><div class="strong">Programma</div>
+        <div class="sub">${esc(activeProgName())}</div></div>${I.next}</button></div>
+    <div class="sub center" style="margin-top:16px">Sport Fatoe · versie 3 · data alleen op dit toestel</div></main>`;
+}
+function activeProgName() {
+  if (db.settings.activeProgram === FIVE_TYPE) return '5x5 Ultra';
+  const p = activeProg();
+  return p ? p.name : 'Geen programma';
+}
+
+// ---------- Programma kiezen en bewerken ----------
+function viewPrograms() {
+  const s = db.settings, cur = s.activeProgram || '';
+  const opt = (id, name, sub) => `<button class="setrow" data-a="setProgram" data-v="${id}"><span class="radio ${cur === id ? 'on' : ''}"><i></i></span>
+    <div class="grow"><div class="strong">${esc(name)}</div><div class="sub">${esc(sub)}</div></div></button>`;
+  const mine = db.programs.filter((p) => !p.archived);
+  let h = `<main class="page no-tabs-page"><button class="back" data-a="settings">${I.back} Instellingen</button><h1>Programma</h1>
+    <div class="sub">Er is steeds één programma actief. Wissel je, dan blijft de voortgang van het andere bewaard.</div>
+    <div class="group">${opt('', 'Geen programma', 'Alleen eigen trainingen')}
+    ${s.has5x5 ? opt(FIVE_TYPE, '5x5 Ultra', `12 weken · A/B/C/D · ${fiveDoneCount()} van ${FIVE_TOTAL} gedaan`) : ''}
+    ${mine.map((p) => opt(p.id, p.name, `${plural(p.days.length, 'dag', 'dagen')} · ${p.src ? 'herhalen' : 'eigen programma'}`)).join('')}
+    ${PROGRAM_CATALOG.filter((c) => !mine.some((p) => p.src === c.key)).map((c) => opt('cat:' + c.key, c.name, c.sub)).join('')}</div>`;
+  const ap = activeProg();
+  if (ap || cur === FIVE_TYPE) {
+    h += '<div class="label">Actief programma</div><div class="group">';
+    if (ap) {
+      h += `<button class="setrow" data-a="editProg" data-v="${ap.id}"><div class="grow"><div class="strong">Bewerken</div><div class="sub">Dagen, oefeningen, sets en reps</div></div>${I.next}</button>
+        <button class="setrow" data-a="toggleSetting" data-v="progressTips"><div class="grow"><div class="strong">Zwaarder/lichter-tip</div>
+        <div class="sub">Tip om het gewicht aan te passen als je de range haalt of mist</div></div><span class="switch ${s.progressTips ? 'on' : ''}"><i></i></span></button>`;
+    } else {
+      h += `<button class="setrow" data-a="fiveProgress"><div class="grow"><div class="strong">Voortgang aanpassen</div>
+        <div class="sub">${fiveDoneCount()} van ${FIVE_TOTAL} gedaan${fiveCurrentWeek() ? ` · nu week ${fiveCurrentWeek()}` : ''}</div></div>${I.next}</button>`;
+    }
+    h += '</div>';
+  }
+  h += `<button class="btn dashed" data-a="newProg">+ Eigen programma maken</button>`;
+  const other = mine.filter((p) => p.id !== cur);
+  if (other.length) h += '<div class="label">Ander programma bewerken</div>' + other.map((p) => `<button class="list-item" data-a="editProg" data-v="${p.id}"><span class="strong">${esc(p.name)}</span>${I.next}</button>`).join('');
+  return h + '</main>';
+}
+function viewProgEdit() {
+  const p = progById(ui.pe.pid);
+  const di = Math.min(ui.pe.day, p.days.length - 1); ui.pe.day = di;
+  const d = p.days[di];
+  let h = `<main class="page no-tabs-page"><button class="back" data-a="programs">${I.back} Programma</button>
+    <label class="field">Naam programma<input data-f="pname" value="${esc(p.name)}" autocomplete="off"></label>
+    <div class="chips">${p.days.map((x, i) => `<button class="chip ${i === di ? 'on' : ''}" data-a="peDay" data-v="${i}">Dag ${i + 1}</button>`).join('')}
+      <button class="chip outline" data-a="peAddDay">+ Dag</button></div>
+    <label class="field">Naam van dag ${di + 1} (optioneel)<input data-f="dname" value="${esc(d.name)}" placeholder="bv. Squat & pull" autocomplete="off"></label>
+    <label class="field">Focus (optioneel)<input data-f="dfocus" value="${esc(d.focus)}" placeholder="bv. benen, rug en schouders" autocomplete="off"></label>`;
+  h += d.items.length ? '<div class="group">' + d.items.map((pi, i) => {
+    const e = exById(pi.exId);
+    const sub = [e && e.pattern, e && e.perSide ? 'per kant' : ''].filter(Boolean).join(' · ');
+    return `<button class="setrow" data-a="peItem" data-i="${i}"><div class="grow"><div class="strong">${esc(exName(pi.exId))}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>
+      <span class="badge">${pi.sets} × ${rangeTxt(pi.min, pi.max)}${e ? UNIT[unitOf(e)].short : ''}</span></button>`;
+  }).join('') + '</div>' : '<div class="empty">Nog geen oefeningen op deze dag.</div>';
+  h += `<button class="btn dashed" data-a="peAddEx">+ Oefening toevoegen</button>
+    <div class="sub">Tik op een oefening om sets en range te wijzigen (bv. 4 × 5 of 3 × 30 m). Wijzigingen gelden vanaf je volgende training; oude trainingen blijven zoals ze waren.</div>
+    ${p.days.length > 1 ? `<button class="btn danger small" data-a="peDelDay">Dag ${di + 1} verwijderen</button>` : ''}
+    <button class="btn danger small" data-a="delProg">Programma verwijderen</button>`;
+  return h + '</main>';
 }
 
 // ---------- Panelen onderin ----------
@@ -539,7 +667,8 @@ function renderSheet() {
   const root = document.getElementById('sheet-root');
   const s = ui.sheet;
   if (!s) { root.innerHTML = ''; return; }
-  const body = { set: sheetSet, ex: sheetEx, addItem: sheetAddItem, finish: sheetFinish, type: sheetType, types: sheetTypes, five: sheetFive, tpl: sheetTpl }[s.type](s);
+  const body = { set: sheetSet, ex: sheetEx, addItem: sheetAddItem, finish: sheetFinish, type: sheetType, types: sheetTypes, five: sheetFive, tpl: sheetTpl,
+    swap: sheetSwap, pitem: sheetPItem, pickEx: sheetPickEx }[s.type](s);
   root.innerHTML = `<div class="backdrop" data-a="closeSheet" data-self="1"><div class="sheet" role="dialog"><div class="grab"></div>${body}</div></div>`;
   const f = root.querySelector('[data-autofocus]');
   if (f) setTimeout(() => f.focus(), 60);
@@ -566,7 +695,7 @@ function sheetSet(s) {
       <input id="in-kg" type="text" inputmode="decimal" autocomplete="off" value="${esc(fmtNum(s.kg))}" placeholder="–">
       <button data-a="bump" data-f="kg" data-d="1" aria-label="Gewicht omhoog">+</button></div>
     <div class="chips center">${STEPS.map((v) => `<button class="chip ${v === step ? 'on' : ''}" data-a="step" data-v="${v}">stap ${fmtNum(v)}</button>`).join('')}</div>
-    <div class="label">Herhalingen</div>
+    <div class="label">${UNIT[unitOf(ex)].label}${ex && ex.perSide ? ' per kant' : ''}</div>
     <div class="stepper"><button data-a="bump" data-f="reps" data-d="-1" aria-label="Reps omlaag">−</button>
       <input id="in-reps" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="${s.reps ?? ''}" placeholder="0">
       <button data-a="bump" data-f="reps" data-d="1" aria-label="Reps omhoog">+</button></div>` + buttons;
@@ -574,16 +703,81 @@ function sheetSet(s) {
 
 function sheetEx(s) {
   const e = s.id ? exById(s.id) : null;
-  const group = s.group || (e && e.group) || 'Overig';
-  const dumb = s.dumbbell != null ? s.dumbbell : e ? !!e.dumbbell : false;
-  return `<h2>${e ? 'Oefening wijzigen' : 'Nieuwe oefening'}</h2>
-    <label class="field">Naam<input id="ex-name" value="${esc(s.name ?? (e ? e.name : ''))}" placeholder="bv. Supinated press" autocomplete="off" ${e || s.name ? '' : 'data-autofocus'}></label>
-    <div class="field">Spiergroep<div class="chips">${groupsInUse().map((g) => `<button class="chip ${g === group ? 'on' : ''}" data-a="exGroup" data-v="${esc(g)}">${esc(g)}</button>`).join('')}</div>
-      <span class="sub">${group === 'Cardio' ? 'Cardio logt minuten, afstand en een notitie' : 'Telt als ' + pplOf(group)}</span></div>
-    ${group !== 'Cardio' ? `<button class="setrow plain" data-a="exDumbbell"><div class="grow"><div class="strong">Dumbbells</div><div class="sub">Gewicht per hand, telt dubbel in volume</div></div><span class="switch ${dumb ? 'on' : ''}"><i></i></span></button>` : ''}
-    <label class="field">Notitie (optioneel)<input id="ex-note" value="${esc(s.note ?? (e ? e.note || '' : ''))}" placeholder="bv. stoel op stand 4" autocomplete="off"></label>
+  const groups = s.groups, primary = groups[0] || 'Overig', cardio = primary === 'Cardio';
+  const sw = (a, label, sub, on) => `<button class="setrow plain" data-a="${a}"><div class="grow"><div class="strong">${label}</div><div class="sub">${sub}</div></div><span class="switch ${on ? 'on' : ''}"><i></i></span></button>`;
+  let h = `<h2>${e ? 'Oefening wijzigen' : 'Nieuwe oefening'}</h2>
+    <label class="field">Naam<input id="ex-name" value="${esc(s.name || '')}" placeholder="bv. Supinated press" autocomplete="off" ${e || s.name ? '' : 'data-autofocus'}></label>
+    <div class="field">Spiergroepen<div class="chips">${groupsInUse().map((g) => `<button class="chip ${groups.includes(g) ? 'on' : ''}" data-a="exGroup" data-v="${esc(g)}">${esc(g)}${groups.length > 1 && g === primary ? ' · hoofd' : ''}</button>`).join('')}</div>`;
+  if (groups.length > 1) {
+    h += `<span class="sub">Hoofdgroep (bepaalt Push/Pull/Legs):</span><div class="chips">${groups.map((g) => `<button class="chip small ${g === primary ? 'on' : ''}" data-a="exPrimary" data-v="${esc(g)}">${esc(g)}</button>`).join('')}</div>`;
+  }
+  h += `<span class="sub">${cardio ? 'Cardio logt minuten, afstand en een notitie' : 'Telt als ' + pplOf(primary) + (groups.length > 1 ? '; alle gekozen groepen tellen mee in de muscle split' : '')}</span></div>`;
+  if (!cardio) {
+    h += `<div class="field">Bewegingspatroon<div class="chips">${['Geen'].concat(PATTERNS).map((pt) => `<button class="chip small ${(s.pattern || 'Geen') === pt ? 'on' : ''}" data-a="exPattern" data-v="${esc(pt)}">${esc(pt)}</button>`).join('')}</div>
+      <span class="sub">Bepaalt welke oefeningen je tijdens een training kunt wisselen</span></div>
+      <div class="field">Wat log je<div class="chips">${[['reps', 'kg × reps'], ['m', 'kg × meters'], ['sec', 'kg × seconden']].map(([u, l]) => `<button class="chip small ${s.unit === u ? 'on' : ''}" data-a="exUnit" data-v="${u}">${l}</button>`).join('')}</div></div>
+      ${sw('exSide', 'Per kant', 'Reps of meters per been/kant, telt 1× in volume', s.perSide)}
+      ${sw('exDumbbell', 'Dumbbells', 'Gewicht per hand, telt dubbel in volume', s.dumbbell)}`;
+  }
+  return h + `<label class="field">Notitie (optioneel)<input id="ex-note" value="${esc(s.note || '')}" placeholder="bv. stoel op stand 4" autocomplete="off"></label>
     <button class="btn primary block" data-a="saveEx">Opslaan</button>
     ${e ? '<button class="btn danger small" data-a="deleteEx">Oefening verwijderen</button>' : ''}`;
+}
+
+function sheetSwap(s) {
+  const w = currentW(), it = w.items[s.i], ex = exById(it.exId);
+  const own = alternatives(it.exId);
+  const showAll = s.all || !own.length;
+  const list = showAll ? db.exercises.filter((e) => !e.archived && e.id !== it.exId).sort((a, b) => a.name.localeCompare(b.name)).map((e) => ({ exId: e.id, name: e.name })) : own;
+  const key = (a) => a.exId || 'lib:' + a.lib;
+  const chosen = list.find((a) => key(a) === s.pick) || own.find((a) => key(a) === s.pick);
+  const canAlways = w.program && w.program.pid && progById(w.program.pid);
+  let h = `<div><h2>${esc(ex.name)} wisselen</h2><div class="sub">${showAll ? 'Alle oefeningen' : 'Zelfde patroon: ' + esc(ex.pattern)}${it.plan ? ` · sets blijven ${it.plan.sets} × ${rangeTxt(it.plan.min, it.plan.max)}` : ''}</div></div>`;
+  h += list.map((a) => {
+    const l = a.exId ? lastFor(a.exId) : null;
+    return `<button class="list-item col ${key(a) === s.pick ? 'on' : ''}" data-a="swapPick" data-v="${esc(key(a))}"><span class="strong">${esc(a.name)}</span>
+      <span class="sub">${l ? `Laatst ${esc(fmtDate(l.date))} · ${esc(fmtSets(a.exId, l.sets))}` : 'Nog nooit gedaan'}</span></button>`;
+  }).join('') || '<div class="empty">Geen andere oefeningen.</div>';
+  if (own.length) h += `<button class="linkbtn" data-a="swapAll">${showAll ? 'Alleen zelfde patroon tonen' : '+ Andere oefening kiezen'}</button>`;
+  if (canAlways) h += `<div class="seg"><button class="${s.scope === 'once' ? 'on' : ''}" data-a="swapScope" data-v="once">Alleen vandaag</button>
+    <button class="${s.scope === 'always' ? 'on' : ''}" data-a="swapScope" data-v="always">Altijd in programma</button></div>`;
+  h += `<button class="btn primary block" data-a="swapDo" ${chosen ? '' : 'disabled'}>${chosen ? 'Wissel naar ' + esc(chosen.name) : 'Kies een oefening'}</button>
+    <div class="sub center">Je oude ${esc(ex.name)}-sets en records blijven gewoon bewaard</div>`;
+  return h;
+}
+
+function peDayObj() { const p = progById(ui.pe.pid); return p.days[ui.pe.day]; }
+function sheetPItem(s) {
+  const pi = peDayObj().items[s.i], e = exById(pi.exId);
+  const u = e ? UNIT[unitOf(e)].label.toLowerCase() : 'reps';
+  return `<div><h2>${esc(exName(pi.exId))}</h2><div class="sub">${esc([e && e.pattern, e && e.perSide ? 'per kant' : ''].filter(Boolean).join(' · ') || 'Sets en range')}</div></div>
+    <div class="three"><label class="field">Sets<input id="pi-sets" type="text" inputmode="numeric" value="${pi.sets}"></label>
+      <label class="field">Min ${esc(u)}<input id="pi-min" type="text" inputmode="numeric" value="${pi.min}"></label>
+      <label class="field">Max ${esc(u)}<input id="pi-max" type="text" inputmode="numeric" value="${pi.max}"></label></div>
+    <div class="sub">Zelfde min en max = vast aantal (bv. 3 × 5).</div>
+    <button class="btn primary block" data-a="peSaveItem">Opslaan</button>
+    <div class="two"><button class="btn grey" data-a="peSwapItem">Andere oefening</button>
+      <button class="btn grey" data-a="peUp" ${s.i ? '' : 'disabled'}>Omhoog</button></div>
+    <button class="btn danger small" data-a="peDelItem">Verwijderen van deze dag</button>`;
+}
+function pickExList(s) {
+  const q = exKey(s.search || '');
+  const match = (n) => !q || exKey(n).includes(q);
+  const own = db.exercises.filter((e) => !e.archived && match(e.name)).map((e) => ({ v: e.id, name: e.name, pattern: e.pattern }));
+  const lib = EX_LIBRARY.filter(([n]) => match(n) && !findExercise(n)).map(([n, pt]) => ({ v: 'lib:' + n, name: n, pattern: pt }));
+  const all = own.concat(lib).sort((a, b) => a.name.localeCompare(b.name));
+  const cur = s.mode === 'swap' ? exById(peDayObj().items[s.i].exId) : null;
+  const same = cur && cur.pattern ? all.filter((a) => a.pattern === cur.pattern && a.v !== cur.id) : [];
+  const row = (a) => `<button class="list-item" data-a="pePick" data-v="${esc(a.v)}"><span class="strong">${esc(a.name)}</span><span class="b">${esc(a.pattern || '')}</span></button>`;
+  let h = '';
+  if (same.length) h += '<div class="label">Zelfde patroon</div>' + same.map(row).join('') + '<div class="label">Alle oefeningen</div>';
+  return h + (all.map(row).join('') || '<div class="empty">Niets gevonden.</div>');
+}
+function sheetPickEx(s) {
+  return `<h2>${s.mode === 'swap' ? 'Andere oefening' : 'Oefening toevoegen'}</h2>
+    <label class="search">${I.search}<input id="pe-search" type="search" placeholder="Zoek oefening…" value="${esc(s.search || '')}" autocomplete="off"></label>
+    <button class="btn soft block" data-a="newEx" data-v="pe">+ Nieuwe oefening</button>
+    <div id="pe-list" class="stack">${pickExList(s)}</div>`;
 }
 
 function sheetAddItem() {
@@ -659,6 +853,11 @@ function readFinishInputs() {
   const m = parseNum(val('f-dur')); s.min = Number.isNaN(m) || m == null ? s.min : Math.round(m);
   s.note = val('f-note'); s.tpl = val('f-tpl');
 }
+/** Set afgevinkt in een lopende training: rust-stopwatch begint opnieuw. */
+function autoRest(w) {
+  if (!w || !w.live || w.finished || ui.overlay !== 'workout') return;
+  w.rest = { acc: 0, since: Date.now() };
+}
 function scrollToNextOpen() {
   const w = wById(db.activeId);
   if (!w) return;
@@ -677,7 +876,7 @@ const A = {
   compose() {
     if (db.activeId) { go('workout'); return; }
     const types = typeUsage();
-    ui.c = { typeId: (types[0] || {}).id, five: null, fiveWeek: null, pick: [], search: '', ppl: 'Alles', text: '', showText: false, textReps: {} };
+    ui.c = { typeId: (types[0] || {}).id, five: null, prog: null, fiveWeek: null, pick: [], search: '', ppl: 'Alles', text: '', showText: false, textReps: {} };
     go('compose');
   },
   pickFive(d) {
@@ -685,7 +884,16 @@ const A = {
     if (ui.overlay !== 'compose') A.compose();
     const c = ui.c; const w = +d.w;
     c.five = c.five && c.five.week === w && c.five.day === d.v ? null : { week: w, day: d.v };
-    c.fiveWeek = w;
+    c.fiveWeek = w; c.prog = null;
+    render();
+  },
+  pickProg(d) {
+    if (db.activeId) { go('workout'); return; }
+    const p = activeProg(); if (!p) return;
+    if (ui.overlay !== 'compose') A.compose();
+    const c = ui.c;
+    c.prog = c.prog && c.prog.day === d.v ? null : { pid: p.id, day: d.v };
+    c.five = null;
     render();
   },
   fiveWeek(d) { const c = ui.c; c.fiveWeek = Math.min(PROGRAM_5X5.weeks.length, Math.max(1, (c.fiveWeek || fiveCurrentWeek()) + +d.v)); render(); },
@@ -728,10 +936,12 @@ const A = {
   },
   tickSet(d) {
     const w = currentW(); const s = w.items[+d.i].sets[+d.s];
-    s.done = !s.done; save(); render();
+    s.done = !s.done;
+    if (s.done) autoRest(w);
+    save(); render();
     if (s.done) { vibrate(); if (ui.overlay === 'workout') scrollToNextOpen(); }
   },
-  tickAll(d) { currentW().items[+d.i].sets.forEach((s) => { s.done = true; }); save(); render(); vibrate(); },
+  tickAll(d) { const w = currentW(); w.items[+d.i].sets.forEach((s) => { s.done = true; }); autoRest(w); save(); render(); vibrate(); },
   editSet(d) {
     const s = currentW().items[+d.i].sets[+d.s];
     ui.sheet = { type: 'set', i: +d.i, s: +d.s, kg: s.kg, reps: s.reps, min: s.min, km: s.km, note: s.note };
@@ -747,7 +957,7 @@ const A = {
   bump(d) {
     const input = document.getElementById(d.f === 'kg' ? 'in-kg' : 'in-reps');
     const ex = exById(currentW().items[ui.sheet.i].exId);
-    const step = d.f === 'kg' ? ((ex && ex.step) || 2.5) : 1;
+    const step = d.f === 'kg' ? ((ex && ex.step) || 2.5) : UNIT[unitOf(ex)].step;
     let v = parseNum(input.value); if (v == null || Number.isNaN(v)) v = 0;
     v = Math.max(0, Math.round((v + step * +d.d) * 100) / 100);
     input.value = d.f === 'kg' ? fmtNum(v) : String(Math.round(v));
@@ -767,7 +977,8 @@ const A = {
       set = { kg: s.kg, reps: Math.round(s.reps) };
     }
     if (s.s == null) it.sets.push({ ...set, done: true });
-    else { const old = it.sets[s.s]; it.sets[s.s] = { ...old, ...set, done: d.v === 'done' ? true : old.done }; }
+    else { const old = it.sets[s.s]; it.sets[s.s] = { ...old, ...set, done: d.v === 'done' ? true : old.done }; delete it.sets[s.s].fresh; }
+    if (d.v === 'done' || s.s == null) autoRest(w);
     ui.sheet = null; save(); render();
     if (d.v === 'done') { vibrate(); if (ui.overlay === 'workout') scrollToNextOpen(); }
   },
@@ -792,10 +1003,10 @@ const A = {
     const s = ui.sheet, w = wById(db.activeId);
     w.date = s.date; w.durationMs = s.min * 60000; w.feel = s.feel; w.note = (s.note || '').trim();
     w.timer = { acc: w.durationMs, since: null }; w.rest = { acc: 0, since: null };
-    w.items = w.items.map((it) => ({ ...it, sets: it.sets.filter((x) => x.done) })).filter((it) => it.sets.length);
+    w.items = w.items.map((it) => ({ ...it, sets: it.sets.filter((x) => x.done).map((x) => { const y = { ...x }; delete y.fresh; return y; }) })).filter((it) => it.sets.length);
     const prs = newRecords(w);
     w.finished = true;
-    if (w.program) db.five.done[fiveKey(w.program.week, w.program.day)] = true;
+    if (isFive(w)) db.five.done[fiveKey(w.program.week, w.program.day)] = true;
     if (s.tpl && s.tpl.trim()) db.templates.push({ id: uid(), name: s.tpl.trim(), typeId: w.program ? 'tgym' : w.typeId, exIds: w.items.map((i) => i.exId) });
     db.activeId = null; ui.sheet = null; ui.tab = 'home';
     save(); go(null);
@@ -809,8 +1020,12 @@ const A = {
   repeat(d) {
     if (db.activeId) { toast('Rond eerst je huidige training af'); go('workout'); return; }
     const src = wById(d.v);
-    ui.c = { typeId: src.typeId, five: null, fiveWeek: null, pick: src.items.map((i) => i.exId).filter((id) => exById(id)), search: '', ppl: 'Alles', text: src.text || '', showText: false, textReps: {} };
-    if (src.program) {
+    ui.c = { typeId: src.typeId, five: null, prog: null, fiveWeek: null, pick: src.items.map((i) => i.exId).filter((id) => exById(id)), search: '', ppl: 'Alles', text: src.text || '', showText: false, textReps: {} };
+    if (src.program && src.program.pid) {
+      ui.c.typeId = (typeUsage()[0] || {}).id;
+      const p = activeProg();
+      if (p && p.id === src.program.pid && p.days.some((x) => x.id === src.program.day)) ui.c.prog = { pid: p.id, day: src.program.day };
+    } else if (src.program) {
       ui.c.typeId = (typeUsage()[0] || {}).id;
       const cur = fiveCurrentWeek();
       if (cur) { ui.c.five = { week: cur, day: src.program.day }; ui.c.fiveWeek = cur; }
@@ -828,7 +1043,7 @@ const A = {
     go(null);
     withUndo('Training verwijderd', () => {
       db.workouts = db.workouts.filter((x) => x.id !== d.v);
-      if (w.program && !finished().some((o) => o.program && o.program.week === w.program.week && o.program.day === w.program.day)) delete db.five.done[fiveKey(w.program.week, w.program.day)];
+      if (isFive(w) && !finished().some((o) => isFive(o) && o.program.week === w.program.week && o.program.day === w.program.day)) delete db.five.done[fiveKey(w.program.week, w.program.day)];
     });
   },
   histType(d) { ui.histType = d.v; render(); },
@@ -839,43 +1054,137 @@ const A = {
   exChart(d) { ui.exChart = d.v; render(); },
   newEx(d) {
     const name = d.name || null;
-    ui.sheet = { type: 'ex', id: null, from: d.v, name, group: null, dumbbell: name ? /\b(db|dumbbells?)\b/i.test(name) : null };
+    const search = ui.sheet && ui.sheet.type === 'pickEx' ? ui.sheet : null;
+    ui.sheet = { type: 'ex', id: null, from: d.v, back: search, name: name || (search && search.search) || '', note: '', groups: [], pattern: null, unit: 'reps', perSide: false,
+      dumbbell: name ? /\b(db|dumbbells?)\b/i.test(name) : false };
     renderSheet();
   },
-  editEx(d) { ui.sheet = { type: 'ex', id: d.v }; renderSheet(); },
-  exGroup(d) { readExInputs(); ui.sheet.group = d.v; renderSheet(); },
-  exDumbbell() {
-    readExInputs(); const s = ui.sheet; const e = s.id && exById(s.id);
-    s.dumbbell = !(s.dumbbell != null ? s.dumbbell : e ? !!e.dumbbell : false); renderSheet();
+  editEx(d) {
+    const e = exById(d.v);
+    ui.sheet = { type: 'ex', id: e.id, name: e.name, note: e.note || '', groups: exGroups(e).slice(), pattern: e.pattern || null,
+      unit: e.unit || 'reps', perSide: !!e.perSide, dumbbell: !!e.dumbbell };
+    renderSheet();
   },
+  exGroup(d) {
+    readExInputs(); const g = ui.sheet.groups; const i = g.indexOf(d.v);
+    if (i === -1) g.push(d.v); else g.splice(i, 1);
+    renderSheet();
+  },
+  exPrimary(d) { readExInputs(); const g = ui.sheet.groups; g.splice(g.indexOf(d.v), 1); g.unshift(d.v); renderSheet(); },
+  exPattern(d) { readExInputs(); ui.sheet.pattern = d.v === 'Geen' ? null : d.v; renderSheet(); },
+  exUnit(d) { readExInputs(); ui.sheet.unit = d.v; renderSheet(); },
+  exSide() { readExInputs(); ui.sheet.perSide = !ui.sheet.perSide; renderSheet(); },
+  exDumbbell() { readExInputs(); ui.sheet.dumbbell = !ui.sheet.dumbbell; renderSheet(); },
   saveEx() {
     readExInputs();
     const s = ui.sheet; const name = (s.name || '').trim();
     if (!name) { toast('Geef de oefening een naam'); return; }
     if (db.exercises.find((e) => !e.archived && e.id !== s.id && e.name.toLowerCase() === name.toLowerCase())) { toast('Die oefening bestaat al'); return; }
-    if (s.id) {
-      const e = exById(s.id);
-      e.name = name; e.note = (s.note || '').trim(); e.group = s.group || e.group || 'Overig';
-      if (s.dumbbell != null) e.dumbbell = s.dumbbell;
-    } else {
-      const e = { id: uid(), name, group: s.group || 'Overig', note: (s.note || '').trim(), step: 2.5, dumbbell: !!s.dumbbell };
+    const groups = s.groups.length ? s.groups.slice() : ['Overig'];
+    const cardio = groups[0] === 'Cardio';
+    const props = { name, note: (s.note || '').trim(), groups, group: groups[0], pattern: cardio ? null : s.pattern,
+      unit: cardio ? 'reps' : s.unit, perSide: !cardio && s.perSide, dumbbell: !cardio && s.dumbbell };
+    ui.sheet = null;
+    if (s.id) Object.assign(exById(s.id), props);
+    else {
+      const e = fixExercise({ id: uid(), step: 2.5, ...props });
       db.exercises.push(e);
       if (s.from === 'compose') ui.c.pick.push(e.id);
       if (s.from === 'addItem') currentW().items.push({ exId: e.id, sets: [] });
+      if (s.from === 'pe' && s.back) { ui.sheet = s.back; save(); A.pePick({ v: e.id }); return; }
       toast('Oefening toegevoegd');
     }
-    ui.sheet = null; save(); render();
+    save(); render();
   },
   deleteEx() {
     const id = ui.sheet.id; ui.sheet = null;
     if (ui.overlay === 'exdetail') ui.overlay = null;
     withUndo('Oefening verwijderd (geschiedenis blijft bewaard)', () => { exById(id).archived = true; if (ui.c) ui.c.pick = ui.c.pick.filter((x) => x !== id); });
   },
+  applyTip(d) {
+    const w = currentW(), it = w.items[+d.i], tip = progressTip(it, w.id);
+    if (!tip || tip.kg == null) return;
+    for (const x of it.sets) { if (x.done) continue; x.kg = tip.kg; if (tip.dir === 'up') x.reps = it.plan.min; delete x.fresh; }
+    save(); render(); toast(`${exName(it.exId)}: ${fmtNum(tip.kg)} kg ingevuld`);
+  },
+  swapEx(d) { ui.sheet = { type: 'swap', i: +d.i, pick: null, scope: 'once', all: false }; renderSheet(); },
+  swapPick(d) { ui.sheet.pick = d.v; renderSheet(); },
+  swapAll() { ui.sheet.all = !ui.sheet.all; renderSheet(); },
+  swapScope(d) { ui.sheet.scope = d.v; renderSheet(); },
+  swapDo() {
+    const s = ui.sheet, w = currentW(), it = w.items[s.i];
+    if (!s.pick) return;
+    const newId = s.pick.startsWith('lib:') ? ensureLibExercise(s.pick.slice(4)).id : s.pick;
+    const oldId = it.exId, plan = it.plan || null;
+    const open = it.sets.filter((x) => !x.done).length || (plan ? plan.sets : it.sets.length);
+    const sets = plan ? plannedSets(newId, { ...plan, sets: open }) : plannedFromLast(newId);
+    if (it.sets.some((x) => x.done)) {
+      it.sets = it.sets.filter((x) => x.done);
+      w.items.splice(s.i + 1, 0, { exId: newId, ...(plan ? { plan } : {}), sets });
+    } else { it.exId = newId; it.sets = sets; }
+    if (s.scope === 'always' && w.program && w.program.pid) {
+      const p = progById(w.program.pid), day = p && p.days.find((x) => x.id === w.program.day);
+      if (day) day.items.forEach((pi) => { if (pi.exId === oldId) pi.exId = newId; });
+    }
+    ui.sheet = null; save(); render();
+    toast(`Gewisseld naar ${exName(newId)}${s.scope === 'always' ? ' (ook in programma)' : ''}`);
+  },
+  programs() { go('programs'); },
+  setProgram(d) {
+    const s = db.settings; const prev = s.activeProgram;
+    let v = d.v || null;
+    if (v && v.startsWith('cat:')) v = installCatalog(v.slice(4)).id;
+    // 5x5 Ultra verdwijnt uit de lijst bij wie er nooit mee getraind heeft (het is Sanders eigen schema).
+    if (prev === FIVE_TYPE && v !== FIVE_TYPE && !db.workouts.some(isFive)) s.has5x5 = false;
+    s.activeProgram = v;
+    save(); render();
+    toast(v ? `${activeProgName()} staat aan` : 'Geen programma actief');
+  },
+  newProg() { const p = newProgram(); save(); go('progedit', { pe: { pid: p.id, day: 0 } }); },
+  editProg(d) { go('progedit', { pe: { pid: d.v, day: 0 } }); },
+  peDay(d) { ui.pe.day = +d.v; render(); },
+  peAddDay() { const p = progById(ui.pe.pid); p.days.push({ id: uid(), name: '', focus: '', items: [] }); ui.pe.day = p.days.length - 1; save(); render(); },
+  peDelDay() {
+    const p = progById(ui.pe.pid), i = ui.pe.day;
+    withUndo(`Dag ${i + 1} verwijderd`, () => { p.days.splice(i, 1); ui.pe.day = Math.max(0, i - 1); });
+  },
+  delProg() {
+    const p = progById(ui.pe.pid);
+    ui.overlay = 'programs';
+    withUndo(`${p.name} verwijderd (trainingen blijven bewaard)`, () => {
+      progById(p.id).archived = true;
+      if (db.settings.activeProgram === p.id) db.settings.activeProgram = null;
+    });
+  },
+  peItem(d) { ui.sheet = { type: 'pitem', i: +d.i }; renderSheet(); },
+  peSaveItem() {
+    const pi = peDayObj().items[ui.sheet.i];
+    const sets = parseNum(val('pi-sets')), min = parseNum(val('pi-min')); let max = parseNum(val('pi-max'));
+    if (!sets || Number.isNaN(sets) || !min || Number.isNaN(min)) { toast('Vul sets en minimum in'); return; }
+    if (max == null || Number.isNaN(max) || max < min) max = min;
+    Object.assign(pi, { sets: Math.round(sets), min: Math.round(min), max: Math.round(max) });
+    ui.sheet = null; save(); render();
+  },
+  peUp() { const it = peDayObj().items, i = ui.sheet.i; if (!i) return; [it[i - 1], it[i]] = [it[i], it[i - 1]]; ui.sheet = null; save(); render(); },
+  peDelItem() { const i = ui.sheet.i; ui.sheet = null; withUndo('Oefening van deze dag gehaald', () => { peDayObj().items.splice(i, 1); }); },
+  peSwapItem() { ui.sheet = { type: 'pickEx', mode: 'swap', i: ui.sheet.i, search: '' }; renderSheet(); },
+  peAddEx() { ui.sheet = { type: 'pickEx', mode: 'add', search: '' }; renderSheet(); },
+  pePick(d) {
+    const s = ui.sheet;
+    const id = d.v.startsWith('lib:') ? ensureLibExercise(d.v.slice(4)).id : d.v;
+    const items = peDayObj().items;
+    if (s.mode === 'swap') items[s.i].exId = id;
+    else {
+      const e = exById(id), u = unitOf(e);
+      items.push(u === 'm' ? { exId: id, sets: 3, min: 30, max: 40 } : u === 'sec' ? { exId: id, sets: 3, min: 30, max: 45 } : { exId: id, sets: 3, min: 8, max: 12 });
+    }
+    ui.sheet = null; save(); render();
+  },
   toggleSetting(d) { db.settings[d.v] = !db.settings[d.v]; save(); render(); },
   fiveProgress() { ui.sheet = { type: 'five' }; renderSheet(); },
   toggleFive(d) { if (db.five.done[d.v]) delete db.five.done[d.v]; else db.five.done[d.v] = true; save(); renderSheet(); },
   snoozeBackup() { db.settings.reminderSnooze = Date.now(); save(); render(); },
-  closeSheet() { const back = ui.sheet && ui.sheet.type === 'five' && ui.overlay === 'settings'; ui.sheet = null; if (back) render(); else renderSheet(); },
+  closeSheet() { const back = ui.sheet && ui.sheet.type === 'five' && ['settings', 'programs'].includes(ui.overlay); ui.sheet = null; if (back) render(); else renderSheet(); },
   undo() { const f = undoFn; undoFn = null; const t = document.querySelector('.toast'); if (t) t.remove(); if (f) f(); },
   async exportData() {
     const { name, blob } = backupFile();
@@ -924,6 +1233,7 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.id === 'search') { ui.c.search = t.value; const box = document.getElementById('pick-list'); if (box) box.innerHTML = pickList(); }
+  if (t.id === 'pe-search' && ui.sheet) { ui.sheet.search = t.value; const box = document.getElementById('pe-list'); if (box) box.innerHTML = pickExList(ui.sheet); }
   if (t.id === 'wod-text') {
     ui.c.text = t.value;
     const p = applyWodText();
@@ -935,6 +1245,14 @@ document.addEventListener('change', (ev) => {
   const t = ev.target;
   if (t.id === 'import-file' && t.files[0]) { importFile(t.files[0]); t.value = ''; return; }
   const f = t.dataset && t.dataset.f; if (!f) return;
+  if (['pname', 'dname', 'dfocus'].includes(f) && ui.pe) {
+    const p = progById(ui.pe.pid); if (!p) return;
+    const v = t.value.trim();
+    if (f === 'pname' && v) { p.name = v; const ty = typeById(p.typeId); if (ty) ty.name = v; }
+    if (f === 'dname') p.days[ui.pe.day].name = v;
+    if (f === 'dfocus') p.days[ui.pe.day].focus = v;
+    save(); return;
+  }
   const w = currentW(); if (!w) return;
   if (f === 'wdate' || f === 'wtime') {
     const card = t.closest('.card');

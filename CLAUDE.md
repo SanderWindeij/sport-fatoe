@@ -21,10 +21,17 @@ Persoonlijk gym-logboek (Basic-Fit) voor Sander, op iPhone en Android, zonder ap
 - Trainingsscore 0-100: glijdend gemiddelde van trainingsminuten (tau 21 dagen), zakt als je niet traint.
 - Backup: JSON export (delen of downloaden, werkt op iOS en Android) en import; maandelijkse herinnering aan/uit.
 
+## Besluiten V3 (17-12-2026)
+- Programma's: steeds één actief (Instellingen › Programma). Nieuwe gebruiker: geen programma. 5x5 Ultra alleen in de lijst bij wie het al had (`settings.has5x5`); verdwijnt bij wisselen als er nooit een 5x5-training is gedaan.
+- Kant-en-klaar: "7 Movement Patterns" (4 dagen, herhalend) uit `programs.js`; bij kiezen een bewerkbare kopie in `db.programs`. Eigen programma's via dezelfde editor.
+- Oefeningen: meerdere spiergroepen (`groups`, eerste = hoofd/PPL), bewegingspatroon (wisselen binnen patroon, alleen vandaag of altijd), eenheid reps/meters/seconden, per kant (1× in volume). Bibliotheek hergebruikt bestaande oefeningen (namen/aliassen), nooit dubbel.
+- Training uit programma: sets klaar uit vorige keer, range zichtbaar, zwaarder/lichter-tip (dubbele progressie, alleen suggestie, aan/uit).
+- Stopwatch herstart vanzelf bij afvinken; ↻ en pauze blijven. Inzichten: sets per bewegingspatroon.
+
 ## Techniek
-- Geen bouwstap: `index.html`, `style.css`, `program5x5.js`, `data.js` (model, migratie, berekeningen), `app.js` (schermen), `sw.js`, `manifest.webmanifest`, `icons/`.
+- Geen bouwstap: `index.html`, `style.css`, `program5x5.js`, `programs.js`, `data.js` (model, migratie, berekeningen), `app.js` (schermen), `sw.js`, `manifest.webmanifest`, `icons/`.
 - Bij elke wijziging aan bestanden: `CACHE` versie in `sw.js` ophogen.
-- Opslag: `localStorage['sportfatoe.v1']` (sleutel nooit wijzigen). Datamodel v2: zie `emptyDb()`/`migrate()` in `data.js`. Wijzig het model alleen via een nieuw blok in `migrate()`; vóór migratie wordt een kopie bewaard (`sportfatoe.v1.voor-vN`). Data van de gebruiker mag nooit verloren gaan.
+- Opslag: `localStorage['sportfatoe.v1']` (sleutel nooit wijzigen). Datamodel v3: zie `emptyDb()`/`migrate()` in `data.js`. Wijzig het model alleen via een nieuw blok in `migrate()`; vóór migratie wordt een kopie bewaard (`sportfatoe.v1.voor-vN`). Data van de gebruiker mag nooit verloren gaan.
 
 ## Werkwijze met Sander
 - Typt zelf geen code; Nederlands, zonder jargon, kleine stappen. Vraag toestemming vóór installeren of repo's aanmaken.

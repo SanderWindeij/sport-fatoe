@@ -10,10 +10,11 @@ Alle trainingsdata blijft op je eigen telefoon; deze repo bevat alleen de code.
 3. Open de app voortaan via het icoon.
 
 ## Wat kan het
-- Beginscherm met trainingsscore, 5x5-voortgang, deze maand en een grafiek
+- Beginscherm met trainingsscore, programma-voortgang, deze maand en een grafiek
 - Nieuwe training: soort kiezen (Gym, Crossfit, Hardlopen of eigen soort), opgeslagen trainingen, oefeningen kiezen of workout-tekst plakken
 - Nu starten (stopwatch + afvinken) of achteraf invullen
-- 5x5 Ultra-programma ingebouwd, zelf A/B/C/D kiezen
+- Programma kiezen in Instellingen (bv. 7 Movement Patterns) of zelf een programma maken; oefeningen wisselen binnen hetzelfde bewegingspatroon; zwaarder/lichter-tip
+- Meerdere spiergroepen per oefening, meters of seconden, per kant
 - Afsluiten met totalen, nieuwe records, gevoel (1-5) en notitie
 - Geschiedenis, Inzichten per maand (muscle split, push/pull/legs), records en grafiek per oefening
 - Backup maken en terugzetten, met maandelijkse herinnering

@@ -2,7 +2,7 @@
 /* Sport Fatoe – data, overzetting tussen versies en berekeningen. Alle data blijft op dit toestel. */
 
 const KEY = 'sportfatoe.v1'; // vaste opslagsleutel: nooit wijzigen, anders lijkt je data weg
-const DATA_VERSION = 2;
+const DATA_VERSION = 3;
 const GROUPS = ['Borst', 'Rug', 'Schouders', 'Benen', 'Biceps', 'Triceps', 'Core', 'Cardio', 'Overig'];
 const PPL_OF = { Borst: 'Push', Schouders: 'Push', Triceps: 'Push', Rug: 'Pull', Biceps: 'Pull', Benen: 'Legs' };
 const PPL = ['Push', 'Pull', 'Legs', 'Overig'];
@@ -19,7 +19,9 @@ function initialFiveDone() {
   return done;
 }
 function defaultSettings() {
-  return { backupReminder: true, lastBackup: null, reminderSnooze: null, keepAwake: true, show5x5: true };
+  // Nieuwe gebruiker: geen programma actief, 5x5 Ultra (Sanders schema) niet in de lijst.
+  return { backupReminder: true, lastBackup: null, reminderSnooze: null, keepAwake: true,
+    activeProgram: null, has5x5: false, progressTips: true };
 }
 function defaultTypes() {
   return [
@@ -29,7 +31,16 @@ function defaultTypes() {
 }
 function emptyDb() {
   return { v: DATA_VERSION, settings: defaultSettings(), types: defaultTypes(), exercises: [], templates: [],
-    workouts: [], five: { done: initialFiveDone() }, activeId: null };
+    programs: [], workouts: [], five: { done: {} }, activeId: null };
+}
+
+function fixExercise(e) {
+  if (!Array.isArray(e.groups) || !e.groups.length) e.groups = [e.group || 'Overig'];
+  e.group = e.groups[0];
+  if (e.pattern === undefined) e.pattern = null;
+  if (!e.unit) e.unit = 'reps';
+  if (e.perSide == null) e.perSide = false;
+  return e;
 }
 
 /** Zet oudere data om naar de huidige versie. Gooit nooit iets weg. */
@@ -54,7 +65,18 @@ function migrate(d) {
     }
     d.v = 2;
   }
-  // Toekomstige versies: hier een nieuw blok toevoegen (if d.v < 3 …).
+  if (d.v < 3) {
+    // V3: programma's, meerdere spiergroepen, bewegingspatroon, meters/seconden en per kant.
+    // Wie 5x5 al had, houdt het precies zoals het was (actief + voortgang).
+    const s = d.settings;
+    if (s.activeProgram === undefined) s.activeProgram = s.show5x5 === false ? null : FIVE_TYPE;
+    if (s.has5x5 == null) s.has5x5 = true;
+    if (s.progressTips == null) s.progressTips = true;
+    d.programs = d.programs || [];
+    for (const e of d.exercises) fixExercise(e);
+    d.v = 3;
+  }
+  // Toekomstige versies: hier een nieuw blok toevoegen (if d.v < 4 …).
   return d;
 }
 
@@ -89,6 +111,11 @@ const wById = (id) => db.workouts.find((w) => w.id === id);
 const typeById = (id) => db.types.find((t) => t.id === id);
 const typeName = (id) => (typeById(id) || { name: 'Training' }).name;
 const isCardio = (ex) => !!ex && ex.group === 'Cardio';
+const unitOf = (ex) => (ex && !isCardio(ex) && ex.unit) || 'reps';
+const UNIT = { reps: { label: 'Herhalingen', short: '', step: 1 }, m: { label: 'Meters', short: ' m', step: 5 }, sec: { label: 'Seconden', short: ' s', step: 5 } };
+const exGroups = (ex) => (ex && ex.groups && ex.groups.length ? ex.groups : [(ex && ex.group) || 'Overig']);
+const progById = (id) => db.programs.find((p) => p.id === id);
+const isFive = (w) => !!(w.program && !w.program.pid);
 const finished = () => db.workouts.filter((w) => w.finished).sort((a, b) => b.date.localeCompare(a.date));
 const doneSets = (it) => it.sets.filter((s) => s.done);
 function groupsInUse() {
@@ -97,6 +124,7 @@ function groupsInUse() {
 }
 
 function workoutTitle(w) {
+  if (w.program && w.program.pid) return `${typeName(w.typeId)} · ${w.program.label}`;
   if (w.program) return `5x5 · W${w.program.week} ${w.program.day}`;
   return typeName(w.typeId);
 }
@@ -107,7 +135,7 @@ function durationOf(w) { return w.finished || !w.live ? (w.durationMs || 0) : el
 
 // ---------- Statistiek ----------
 function setVolume(ex, s) {
-  if (isCardio(ex) || s.kg == null || !s.reps) return 0;
+  if (isCardio(ex) || unitOf(ex) !== 'reps' || s.kg == null || !s.reps) return 0;
   return s.kg * s.reps * (ex && ex.dumbbell ? 2 : 1);
 }
 function workoutStats(w, onlyDone = true) {
@@ -118,7 +146,7 @@ function workoutStats(w, onlyDone = true) {
       if (onlyDone && !s.done) continue;
       sets++;
       if (isCardio(ex)) { km += s.km || 0; continue; }
-      reps += s.reps || 0;
+      if (unitOf(ex) === 'reps') reps += s.reps || 0;
       volume += setVolume(ex, s);
     }
   }
@@ -140,7 +168,7 @@ const est1RM = (kg, reps) => (reps === 1 ? kg : kg * (1 + reps / 30));
 /** Persoonlijke records van één oefening (alleen afgeronde trainingen). */
 function recordsFor(exId, excludeId) {
   const ex = exById(exId);
-  const r = { est: null, rm: {}, maxReps: null, maxKm: null, maxMin: null };
+  const r = { est: null, rm: {}, maxReps: null, maxKm: null, maxMin: null, maxAmt: null, maxKg: null };
   for (const w of finished()) {
     if (w.id === excludeId) continue;
     for (const it of w.items) {
@@ -158,6 +186,11 @@ function addToRecords(r, ex, s, date) {
     return;
   }
   if (!s.reps) return;
+  if (unitOf(ex) !== 'reps') {
+    if (better(r.maxAmt, s.reps)) r.maxAmt = { val: s.reps, date };
+    if (s.kg && better(r.maxKg, s.kg)) r.maxKg = { val: s.kg, date };
+    return;
+  }
   if (s.kg == null || s.kg === 0) {
     if (better(r.maxReps, s.reps)) r.maxReps = { val: s.reps, date };
     return;
@@ -182,6 +215,12 @@ function newRecords(w) {
     if (isCardio(ex)) {
       if (after.maxKm && (!before.maxKm || after.maxKm.val > before.maxKm.val)) out.push(`${nm}: langste afstand ${fmtNum(after.maxKm.val)} km`);
       if (after.maxMin && (!before.maxMin || after.maxMin.val > before.maxMin.val)) out.push(`${nm}: langste duur ${fmtNum(after.maxMin.val)} min`);
+      continue;
+    }
+    if (unitOf(ex) !== 'reps') {
+      const u = unitOf(ex) === 'm' ? 'verste afstand' : 'langste tijd';
+      if (after.maxAmt && (!before.maxAmt || after.maxAmt.val > before.maxAmt.val)) out.push(`${nm}: ${u} ${fmtNum(after.maxAmt.val)}${UNIT[unitOf(ex)].short}`);
+      if (after.maxKg && (!before.maxKg || after.maxKg.val > before.maxKg.val)) out.push(`${nm}: zwaarste ${fmtNum(after.maxKg.val)} kg`);
       continue;
     }
     if (after.maxReps && (!before.maxReps || after.maxReps.val > before.maxReps.val)) out.push(`${nm}: meeste reps ${after.maxReps.val}`);
@@ -243,9 +282,118 @@ function fiveDay(week, day) {
 /** Zorgt dat de 5x5-oefeningen in je lijst staan en geeft hun id's terug. */
 function ensureExercise(name, group) {
   let e = db.exercises.find((x) => x.name.toLowerCase() === name.toLowerCase());
-  if (!e) { e = { id: uid(), name, group: group || 'Overig', note: '', step: 2.5, dumbbell: false }; db.exercises.push(e); }
+  if (!e) { e = fixExercise({ id: uid(), name, group: group || 'Overig', note: '', step: 2.5, dumbbell: false }); db.exercises.push(e); }
   if (e.archived) e.archived = false;
   return e;
+}
+
+// ---------- Programma's ----------
+const exKey = (name) => singular(norm(name || ''));
+function libEntry(name) {
+  const k = exKey(name);
+  return EX_LIBRARY.find(([n]) => exKey(n) === k || (EX_ALIASES[n] || []).some((a) => exKey(a) === k)) || null;
+}
+/** Zoekt een bestaande oefening met deze naam (of een bekende andere naam ervoor). */
+function findExercise(name) {
+  const lib = libEntry(name);
+  const keys = new Set([exKey(name)].concat(lib ? [lib[0]].concat(EX_ALIASES[lib[0]] || []).map(exKey) : []));
+  return db.exercises.find((e) => !e.archived && keys.has(exKey(e.name))) || db.exercises.find((e) => keys.has(exKey(e.name))) || null;
+}
+/** Haalt een oefening uit de bibliotheek; bestaat hij al, dan wordt die hergebruikt (nooit dubbel). */
+function ensureLibExercise(name) {
+  const lib = libEntry(name);
+  let e = findExercise(name);
+  if (e) {
+    e.archived = false;
+    if (lib && !e.pattern) e.pattern = lib[1];
+    return e;
+  }
+  const f = lib ? lib[3] : '';
+  e = fixExercise({ id: uid(), name: lib ? lib[0] : name, groups: lib ? lib[2].slice() : ['Overig'], note: '', step: 2.5,
+    dumbbell: f.includes('d'), perSide: f.includes('k'), unit: f.includes('m') ? 'm' : f.includes('s') ? 'sec' : 'reps', pattern: lib ? lib[1] : null });
+  db.exercises.push(e);
+  return e;
+}
+function addProgramType(p) {
+  const t = { id: 'p_' + p.id, name: p.name, program: true };
+  db.types.push(t);
+  p.typeId = t.id;
+}
+function installCatalog(key) {
+  const cat = PROGRAM_CATALOG.find((c) => c.key === key);
+  const p = { id: uid(), name: cat.name, src: key, days: cat.days.map((d) => ({ id: uid(), name: d.name, focus: d.focus,
+    items: d.ex.map(([n, sets, min, max]) => ({ exId: ensureLibExercise(n).id, sets, min, max })) })) };
+  addProgramType(p);
+  db.programs.push(p);
+  return p;
+}
+function newProgram() {
+  const p = { id: uid(), name: 'Mijn programma', src: null, days: [{ id: uid(), name: '', focus: '', items: [] }] };
+  addProgramType(p);
+  db.programs.push(p);
+  return p;
+}
+const activeProg = () => { const p = progById(db.settings.activeProgram); return p && !p.archived ? p : null; };
+const dayLabel = (p, d) => `Dag ${p.days.indexOf(d) + 1}`;
+const rangeTxt = (min, max) => (min === max || max == null ? `${min}` : `${min}–${max}`);
+/** Per dag: hoe vaak gedaan, wanneer laatst; plus welke dag nu aan de beurt is. */
+function progStatus(p) {
+  const done = finished().filter((w) => w.program && w.program.pid === p.id);
+  const days = p.days.map((d) => {
+    const ws = done.filter((w) => w.program.day === d.id);
+    return { d, n: ws.length, last: ws.length ? ws[0].date : null };
+  });
+  let next = days.find((x) => !x.n) || days.slice().sort((a, b) => a.last.localeCompare(b.last))[0];
+  const round = days.length ? Math.min(...days.map((x) => x.n)) + 1 : 1;
+  return { days, next: next ? next.d.id : null, round };
+}
+const daysAgo = (iso) => Math.max(0, Math.round((dayKey(Date.now()) - dayKey(iso)) / 86400000));
+/** Sets voor een oefening uit een programma: aantal uit het schema, kg en reps van vorige keer. */
+function plannedSets(exId, plan) {
+  const l = lastFor(exId);
+  const out = [];
+  for (let i = 0; i < plan.sets; i++) {
+    const b = l ? l.sets[i] || l.sets[l.sets.length - 1] : null;
+    out.push(b ? { kg: b.kg ?? null, reps: b.reps ?? plan.min, done: false } : { kg: null, reps: plan.min, done: false, fresh: true });
+  }
+  return out;
+}
+/** Laatste n trainingen waarin deze oefening gedane sets had. */
+function lastN(exId, n, excludeId) {
+  const out = [];
+  for (const w of finished()) {
+    if (w.id === excludeId) continue;
+    const it = w.items.find((i) => i.exId === exId && doneSets(i).length);
+    if (it) { out.push(doneSets(it)); if (out.length === n) break; }
+  }
+  return out;
+}
+/** Dubbele progressie: alleen een suggestie, de app past zelf niets aan. */
+function progressTip(it, wId) {
+  const plan = it.plan;
+  if (!db.settings.progressTips || !plan) return null;
+  const ex = exById(it.exId);
+  const hist = lastN(it.exId, 2, wId);
+  if (!hist.length) return null;
+  const last = hist[0];
+  const kgs = last.map((s) => s.kg).filter((k) => k != null);
+  const top = kgs.length ? Math.max(...kgs) : null;
+  const step = (ex && ex.step) || 2.5;
+  if (plan.max > plan.min && last.length >= plan.sets && last.every((s) => (s.reps || 0) >= plan.max)) {
+    return { dir: 'up', kg: top != null ? round1(top + step) : null };
+  }
+  if (hist.length === 2 && hist.every((sets) => sets.reduce((a, s) => a + (s.reps || 0), 0) / sets.length < plan.min) && top) {
+    return { dir: 'down', kg: Math.max(0, round1(top - step)) };
+  }
+  return null;
+}
+/** Andere oefeningen met hetzelfde bewegingspatroon (eigen lijst + bibliotheek). */
+function alternatives(exId) {
+  const ex = exById(exId);
+  if (!ex || !ex.pattern) return [];
+  const own = db.exercises.filter((e) => !e.archived && e.id !== exId && e.pattern === ex.pattern).map((e) => ({ exId: e.id, name: e.name }));
+  const lib = EX_LIBRARY.filter(([n, pat]) => pat === ex.pattern && !findExercise(n) && exKey(n) !== exKey(ex.name)).map(([n]) => ({ lib: n, name: n }));
+  return own.concat(lib).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ---------- Opmaak ----------
@@ -282,18 +430,20 @@ function fmtSet(ex, s) {
   if (isCardio(ex)) {
     return [s.min ? `${fmtNum(s.min)} min` : '', s.km ? `${fmtNum(s.km)} km` : '', s.note || ''].filter(Boolean).join(' · ') || '–';
   }
-  return `${s.kg == null ? 'eigen gew.' : fmtNum(s.kg) + ' kg'} × ${s.reps ?? '?'}`;
+  const kg = s.kg == null ? (s.fresh ? '– kg' : 'eigen gew.') : fmtNum(s.kg) + ' kg';
+  return `${kg} × ${s.reps ?? '?'}${unitSuffix(ex)}`;
 }
+function unitSuffix(ex) { return UNIT[unitOf(ex)].short + (ex && ex.perSide ? ' p.k.' : ''); }
 function fmtSets(exId, sets) {
   const ex = exById(exId);
   if (!sets || !sets.length) return '';
   if (isCardio(ex)) return sets.map((s) => fmtSet(ex, s)).join(' | ');
   const kgs = sets.map((s) => s.kg);
   if (kgs.every((k) => k === kgs[0])) {
-    const reps = sets.map((s) => s.reps).join(', ');
+    const reps = sets.map((s) => s.reps).join(', ') + unitSuffix(ex);
     return kgs[0] == null ? `eigen gewicht × ${reps}` : `${fmtNum(kgs[0])} kg × ${reps}`;
   }
-  return sets.map((s) => (s.kg == null ? `${s.reps}` : `${fmtNum(s.kg)}×${s.reps}`)).join(', ');
+  return sets.map((s) => (s.kg == null ? `${s.reps}` : `${fmtNum(s.kg)}×${s.reps}`)).join(', ') + unitSuffix(ex);
 }
 const pad2 = (n) => String(n).padStart(2, '0');
 function toDateInput(iso) { const d = new Date(iso); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
